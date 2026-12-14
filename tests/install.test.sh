@@ -10,8 +10,16 @@ trap 'rm -rf "$work"' EXIT
 # The stand-ins call real programs by full path, resolved here, never through PATH.
 real_cp=$(command -v cp)
 real_uname=$(command -v uname)
+real_sed=$(command -v sed)
+real_unzip=$(command -v unzip)
+real_sh=$(command -v sh)
 
-mkdir -p "$work/fakes" "$work/fixture"
+mkdir -p "$work/fakes" "$work/fixture" "$work/tools" "$work/powershell"
+
+# A PATH with the tools install.sh uses, but no unzip, for the tests of a machine without it.
+for tool in tr grep sed mktemp rm install cat; do
+  ln -s "$(command -v "$tool")" "$work/tools/$tool"
+done
 printf '#!/bin/sh\necho fake turbot\n' >"$work/fixture/turbot"
 cp "$work/fixture/turbot" "$work/fixture/turbot.exe"
 chmod +x "$work/fixture/turbot" "$work/fixture/turbot.exe"
@@ -53,7 +61,32 @@ exit 22
 EOF
 chmod +x "$work/fakes/uname" "$work/fakes/curl"
 
-# run <os> <arch> <available archives> [install.sh args...]: sets status, out (stdout and stderr), urls, bindir.
+# powershell.exe runs the Expand-Archive that install.sh asks for with the real unzip, and logs the archive
+# to FAKE_LOG.ps. cygpath -w hands the path back unchanged.
+cat >"$work/powershell/powershell.exe" <<EOF
+#!/bin/sh
+cmd=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -Command) cmd="\$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+zip=\$(printf '%s\n' "\$cmd" | "$real_sed" -n "s/.*-LiteralPath '\([^']*\)'.*/\1/p")
+dest=\$(printf '%s\n' "\$cmd" | "$real_sed" -n "s/.*-DestinationPath '\([^']*\)'.*/\1/p")
+echo "\$zip" >>"\$FAKE_LOG.ps"
+exec "$real_unzip" -q "\$zip" -d "\$dest"
+EOF
+cat >"$work/powershell/cygpath" <<'EOF'
+#!/bin/sh
+[ "$1" = "-w" ] && shift
+echo "$1"
+EOF
+chmod +x "$work/powershell/powershell.exe" "$work/powershell/cygpath"
+
+# run <os> <arch> <available archives> [install.sh args...]: sets status, out (stdout and stderr), urls,
+# powershell (the archives the stand-in PowerShell extracted) and bindir. RUN_PATH, when set, replaces
+# the PATH after the stand-ins.
 run=0
 run() {
   local os="$1" arch="$2" available="$3"
@@ -62,10 +95,12 @@ run() {
   bindir="$work/bin-$run"
   local log="$work/curl-$run.log"
   : >"$log"
-  out=$(PATH="$work/fakes:$PATH" FAKE_OS="$os" FAKE_ARCH="$arch" FAKE_AVAILABLE="$available" FAKE_LOG="$log" \
-    sh "$root/install.sh" -b "$bindir" "$@" 2>&1)
+  : >"$log.ps"
+  out=$(PATH="$work/fakes:${RUN_PATH:-$PATH}" FAKE_OS="$os" FAKE_ARCH="$arch" FAKE_AVAILABLE="$available" \
+    FAKE_LOG="$log" "$real_sh" "$root/install.sh" -b "$bindir" "$@" 2>&1)
   status=$?
   urls=$(cat "$log")
+  powershell=$(cat "$log.ps")
 }
 
 failures=0
@@ -155,6 +190,27 @@ if [[ "$status" == 0 && "$out" == *"Usage:"* && -z "$urls" ]]; then
   ok "--help prints the usage and succeeds"
 else
   fail "--help prints the usage and succeeds"
+fi
+
+RUN_PATH="$work/powershell:$work/tools" run MINGW64_NT-10.0-26100 x86_64 turbot_cli_9.9.9_windows_amd64.zip v9.9.9
+if [[ "$status" == 0 && "$powershell" == *turbot_cli_9.9.9_windows_amd64.zip && -x "$bindir/turbot.exe" ]]; then
+  ok "Windows without unzip extracts with PowerShell"
+else
+  fail "Windows without unzip extracts with PowerShell"
+fi
+
+RUN_PATH="$work/tools" run MINGW64_NT-10.0-26100 x86_64 turbot_cli_9.9.9_windows_amd64.zip v9.9.9
+if [[ "$status" != 0 && "$out" == *"'unzip' or PowerShell is required"* && -z "$urls" ]]; then
+  ok "Windows without unzip or PowerShell fails before downloading"
+else
+  fail "Windows without unzip or PowerShell fails before downloading"
+fi
+
+RUN_PATH="$work/powershell:$work/tools" run Linux x86_64 turbot_cli_9.9.9_linux_amd64.zip v9.9.9
+if [[ "$status" != 0 && "$out" == *"'unzip' is required"* && -z "$urls" && -z "$powershell" ]]; then
+  ok "Linux without unzip fails before downloading, even with PowerShell installed"
+else
+  fail "Linux without unzip fails before downloading, even with PowerShell installed"
 fi
 
 if [[ "$failures" -gt 0 ]]; then

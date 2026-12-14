@@ -14,10 +14,19 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-# Check for required commands
+# Windows without unzip extracts with PowerShell: Git for Windows does not always ship unzip
+can_use_powershell() {
+    [ "$OS" = "windows" ] && command_exists powershell.exe && command_exists cygpath
+}
+
+# Check for required commands (after detect_platform)
 check_requirements() {
-    if ! command_exists unzip; then
-        echo "Error: 'unzip' is required to install Turbot CLI." 1>&2
+    if ! command_exists unzip && ! can_use_powershell; then
+        if [ "$OS" = "windows" ]; then
+            echo "Error: 'unzip' or PowerShell is required to install Turbot CLI." 1>&2
+        else
+            echo "Error: 'unzip' is required to install Turbot CLI." 1>&2
+        fi
         exit 1
     fi
 
@@ -118,8 +127,8 @@ download_archive() {
 
 # Main installation function
 install_turbot_cli() {
-    check_requirements
     detect_platform
+    check_requirements
 
     # Parse arguments
     BINDIR="${BINDIR:-/usr/local/bin}"
@@ -188,7 +197,12 @@ install_turbot_cli() {
 
     # Extract the archive
     echo "Extracting archive..."
-    unzip -q "$ARCHIVE_PATH" -d "$TMP_DIR"
+    if command_exists unzip; then
+        unzip -q "$ARCHIVE_PATH" -d "$TMP_DIR"
+    else
+        powershell.exe -NoProfile -NonInteractive -Command \
+            "\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '$(cygpath -w "$ARCHIVE_PATH")' -DestinationPath '$(cygpath -w "$TMP_DIR")' -Force"
+    fi
 
     # Determine the installed binary name (preserve .exe on Windows)
     if [ "$OS" = "windows" ]; then
