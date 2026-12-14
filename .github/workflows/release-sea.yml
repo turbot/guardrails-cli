@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.normalize.outputs.version }}
+      core_sha: ${{ steps.core.outputs.sha }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: Normalize and validate version
         id: normalize
@@ -45,6 +47,44 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Normalized version: $VERSION (input: $RAW)"
+
+      - name: Checkout guardrails-cli repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      # Only the CLI changelog is read here. The commit the branch resolves to is the one every build
+      # checks out, so all platforms build the same code even if the branch moves during the run.
+      - name: Checkout CLI changelog
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: turbotio/turbot-core
+          ref: ${{ github.event.inputs.turbotCoreBranch }}
+          ssh-key: ${{ secrets.TURBOT_CLI_DEPLOY_PRIVATE_KEY }}
+          fetch-depth: 1
+          path: turbot-core
+          sparse-checkout: lib/@turbot/cli/CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - name: Record the commit to build
+        id: core
+        run: |
+          SHA=$(git -C turbot-core rev-parse HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Building turbot-core commit $SHA"
+
+      # A final release fails here, before any build, when its changelog section is missing or undated.
+      - name: Release notes from the CLI changelog
+        id: notes
+        env:
+          VERSION: ${{ steps.normalize.outputs.version }}
+        run: |
+          scripts/release-notes.sh "$VERSION" turbot-core/lib/@turbot/cli/CHANGELOG.md > release-notes.md
+          cat release-notes.md
+          DELIM="NOTES_$(openssl rand -hex 16)"
+          {
+            echo "notes<<$DELIM"
+            cat release-notes.md
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }} Binary
@@ -82,7 +122,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: turbotio/turbot-core
-          ref: ${{ github.event.inputs.turbotCoreBranch }}
+          ref: ${{ needs.prepare.outputs.core_sha }}
           ssh-key: ${{ secrets.TURBOT_CLI_DEPLOY_PRIVATE_KEY }}
           fetch-depth: 1
 
@@ -257,6 +297,8 @@ jobs:
           name: v${{ needs.prepare.outputs.version }}
           body: |
             ## Turbot Guardrails CLI v${{ needs.prepare.outputs.version }}
+
+            ${{ needs.prepare.outputs.notes }}
 
             ### Installation
 
