@@ -130,7 +130,7 @@ install_turbot_cli() {
             -b)
                 if [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
                     echo "Error: -b requires a directory argument." 1>&2
-                    usage
+                    usage 1
                 fi
                 BINDIR="$2"
                 shift 2
@@ -234,7 +234,8 @@ Examples:
   $0 -b ~/.local/bin    Install to ~/.local/bin
 
 EOF
-    exit 0
+    # 0 when help was asked for, 1 after a usage error
+    exit "${1:-0}"
 }
 
 # Run the installer
