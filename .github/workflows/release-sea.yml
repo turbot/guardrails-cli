@@ -154,13 +154,22 @@ jobs:
         run: |
           echo "$(git rev-parse --short HEAD)" > lib/@turbot/cli/dist/commit.txt
           echo "Saved commit: $(cat lib/@turbot/cli/dist/commit.txt)"
+          # The release notes take this version's section of the CLI changelog
+          if [[ -f lib/@turbot/cli/CHANGELOG.md ]]; then
+            cp lib/@turbot/cli/CHANGELOG.md lib/@turbot/cli/dist/CHANGELOG.md
+          else
+            echo "No lib/@turbot/cli/CHANGELOG.md: the release notes will have no list of changes"
+          fi
 
       - name: Upload build info
         if: matrix.platform == 'linux-x64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-info
-          path: lib/@turbot/cli/dist/commit.txt
+          path: |
+            lib/@turbot/cli/dist/commit.txt
+            lib/@turbot/cli/dist/CHANGELOG.md
+          if-no-files-found: warn
           retention-days: 30
 
   test-binaries:
@@ -250,61 +259,87 @@ jobs:
           echo "Checksums:"
           cat checksums.txt
 
+      - name: Compose release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          # What changed comes from this version's section of the CLI changelog in
+          # turbot-core (a pre-release shows its base version's section so far).
+          CHANGES=$(.github/scripts/changelog-section.sh "$VERSION" artifacts/build-info/CHANGELOG.md)
+          {
+            echo "## Turbot Guardrails CLI v${VERSION}"
+            echo
+            if [[ -n "$CHANGES" ]]; then
+              if [[ "$VERSION" == *-* ]]; then
+                echo "_Pre-release. The changes so far for v${VERSION%%[-+]*}:_"
+                echo
+              fi
+              echo "$CHANGES"
+              echo
+              echo "---"
+              echo
+            else
+              echo "No changelog section was found for this version."
+              echo
+            fi
+            cat <<'EOF'
+          ### Installation
+
+          **Homebrew (macOS & Linux):**
+          ```bash
+          brew install turbot/tap/guardrails-cli
+          ```
+
+          **Install Script (macOS & Linux):**
+          ```bash
+          curl -fsSL https://raw.githubusercontent.com/turbot/guardrails-cli/master/install.sh | sh
+          ```
+
+          ### Manual Download
+
+          | Platform | Architecture | Download |
+          |----------|--------------|----------|
+          | macOS | Apple Silicon (arm64) | [`turbot_cli_${{ needs.prepare.outputs.version }}_darwin_arm64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_darwin_arm64.zip) |
+          | macOS | Intel (x64) | [`turbot_cli_${{ needs.prepare.outputs.version }}_darwin_amd64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_darwin_amd64.zip) |
+          | Linux | x64 | [`turbot_cli_${{ needs.prepare.outputs.version }}_linux_amd64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_linux_amd64.zip) |
+          | Windows | x64 | [`turbot_cli_${{ needs.prepare.outputs.version }}_windows_amd64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_windows_amd64.zip) |
+
+          **macOS Quarantine:** If you see a security warning, remove the quarantine attribute:
+          ```bash
+          xattr -d com.apple.quarantine /usr/local/bin/turbot
+          ```
+
+          ### Verify Download (Optional)
+
+          Compare the SHA256 checksum of your downloaded file against `checksums.txt`:
+          ```bash
+          sha256sum -c checksums.txt
+          ```
+
+          ---
+
+          <details>
+          <summary><b>Build Information</b></summary>
+
+          | Property | Value |
+          |----------|-------|
+          | turbot-core branch | `${{ github.event.inputs.turbotCoreBranch }}` |
+          | turbot-core commit | `${{ steps.build-info.outputs.commit_sha }}` |
+          | Node.js version | ${{ env.NODE_VERSION }} |
+          | Build method | Node.js SEA (Single Executable Applications) |
+
+          </details>
+          EOF
+          } > release-notes.md
+          echo "Release notes:"
+          cat release-notes.md
+
       - name: Create Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: v${{ needs.prepare.outputs.version }}
-          body: |
-            ## Turbot Guardrails CLI v${{ needs.prepare.outputs.version }}
-
-            ### Installation
-
-            **Homebrew (macOS & Linux):**
-            ```bash
-            brew install turbot/tap/guardrails-cli
-            ```
-
-            **Install Script (macOS & Linux):**
-            ```bash
-            curl -fsSL https://raw.githubusercontent.com/turbot/guardrails-cli/master/install.sh | sh
-            ```
-
-            ### Manual Download
-
-            | Platform | Architecture | Download |
-            |----------|--------------|----------|
-            | macOS | Apple Silicon (arm64) | [`turbot_cli_${{ needs.prepare.outputs.version }}_darwin_arm64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_darwin_arm64.zip) |
-            | macOS | Intel (x64) | [`turbot_cli_${{ needs.prepare.outputs.version }}_darwin_amd64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_darwin_amd64.zip) |
-            | Linux | x64 | [`turbot_cli_${{ needs.prepare.outputs.version }}_linux_amd64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_linux_amd64.zip) |
-            | Windows | x64 | [`turbot_cli_${{ needs.prepare.outputs.version }}_windows_amd64.zip`](https://github.com/turbot/guardrails-cli/releases/download/v${{ needs.prepare.outputs.version }}/turbot_cli_${{ needs.prepare.outputs.version }}_windows_amd64.zip) |
-
-            **macOS Quarantine:** If you see a security warning, remove the quarantine attribute:
-            ```bash
-            xattr -d com.apple.quarantine /usr/local/bin/turbot
-            ```
-
-            ### Verify Download (Optional)
-
-            Compare the SHA256 checksum of your downloaded file against `checksums.txt`:
-            ```bash
-            sha256sum -c checksums.txt
-            ```
-
-            ---
-
-            <details>
-            <summary><b>Build Information</b></summary>
-
-            | Property | Value |
-            |----------|-------|
-            | turbot-core branch | `${{ github.event.inputs.turbotCoreBranch }}` |
-            | turbot-core commit | `${{ steps.build-info.outputs.commit_sha }}` |
-            | Node.js version | ${{ env.NODE_VERSION }} |
-            | Build method | Node.js SEA (Single Executable Applications) |
-
-            </details>
-
+          body_path: release-notes.md
           files: |
             release/*.zip
             release/checksums.txt
