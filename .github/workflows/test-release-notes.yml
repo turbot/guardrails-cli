@@ -1,0 +1,33 @@
+name: Test Release Notes Script
+
+# Runs only when the release notes script, its test or this workflow changes.
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'scripts/release-notes.sh'
+      - 'tests/release-notes.test.sh'
+      - '.github/workflows/test-release-notes.yml'
+  pull_request:
+    paths:
+      - 'scripts/release-notes.sh'
+      - 'tests/release-notes.test.sh'
+      - '.github/workflows/test-release-notes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test release notes script
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Run the tests
+        run: tests/release-notes.test.sh
