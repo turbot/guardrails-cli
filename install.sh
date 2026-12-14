@@ -53,15 +53,12 @@ detect_platform() {
             ARCH="amd64"
             ;;
         aarch64|arm64)
-            # For darwin arm64, use amd64 binary (runs via Rosetta 2)
-            if [ "$OS" = "darwin" ]; then
-                echo "Note: Apple Silicon detected. Using amd64 binary (runs via Rosetta 2)."
-                ARCH="amd64"
-            else
-                # Linux arm64 not currently supported
-                echo "Error: arm64 architecture is not supported on Linux yet." 1>&2
+            # macOS and Linux have native arm64 builds; Windows has none
+            if [ "$OS" = "windows" ]; then
+                echo "Error: arm64 architecture is not supported on Windows." 1>&2
                 exit 1
             fi
+            ARCH="arm64"
             ;;
         *)
             echo "Error: Unsupported architecture '$ARCH'." 1>&2
@@ -99,7 +96,7 @@ download_archive() {
 
     if command_exists curl; then
         if ! curl --fail --location --progress-bar --output "$dest" "$url"; then
-            echo "Error: Could not download from $url" 1>&2
+            echo "Error: Could not download from $url (this release may have no ${OS}/${ARCH} build)" 1>&2
             exit 1
         fi
     elif command_exists wget; then
@@ -110,7 +107,7 @@ download_archive() {
             PROGRESS_OPT=""
         fi
         if ! wget --prefer-family=IPv4 --progress=bar:force:noscroll $PROGRESS_OPT -O "$dest" "$url"; then
-            echo "Error: Could not download from $url" 1>&2
+            echo "Error: Could not download from $url (this release may have no ${OS}/${ARCH} build)" 1>&2
             exit 1
         fi
     else
