@@ -1,6 +1,6 @@
 name: Test Install Script
 
-# This workflow only runs when install.sh or this workflow file is modified.
+# This workflow only runs when install.sh, its offline tests or this workflow file is modified.
 # It will NOT run for other file changes in PRs or pushes.
 
 on:
@@ -10,10 +10,12 @@ on:
       - master
     paths:
       - 'install.sh'
+      - 'tests/install.test.sh'
       - '.github/workflows/test-install-script.yml'
   pull_request:
     paths:
       - 'install.sh'
+      - 'tests/install.test.sh'
       - '.github/workflows/test-install-script.yml'
   workflow_dispatch:
     inputs:
@@ -26,6 +28,22 @@ permissions:
   contents: read
 
 jobs:
+  # Every platform's download and install, with stand-ins for uname and curl: no network, and it covers
+  # platforms no runner here has, such as Linux on arm64.
+  test-offline:
+    name: Offline tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Run the offline tests
+        run: tests/install.test.sh
+
   test-install:
     name: Test on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -129,7 +147,7 @@ jobs:
 
   summary:
     name: Test Summary
-    needs: test-install
+    needs: [test-offline, test-install]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -139,4 +157,5 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Scope | Status |" >> $GITHUB_STEP_SUMMARY
           echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Offline tests (every platform, stand-in uname and curl) | ${{ needs.test-offline.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| All platforms (Linux, macOS, Windows) | ${{ needs.test-install.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY

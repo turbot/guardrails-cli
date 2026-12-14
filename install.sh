@@ -14,10 +14,19 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-# Check for required commands
+# Windows without unzip extracts with PowerShell: Git for Windows does not always ship unzip
+can_use_powershell() {
+    [ "$OS" = "windows" ] && command_exists powershell.exe && command_exists cygpath
+}
+
+# Check for required commands (after detect_platform)
 check_requirements() {
-    if ! command_exists unzip; then
-        echo "Error: 'unzip' is required to install Turbot CLI." 1>&2
+    if ! command_exists unzip && ! can_use_powershell; then
+        if [ "$OS" = "windows" ]; then
+            echo "Error: 'unzip' or PowerShell is required to install Turbot CLI." 1>&2
+        else
+            echo "Error: 'unzip' is required to install Turbot CLI." 1>&2
+        fi
         exit 1
     fi
 
@@ -53,15 +62,12 @@ detect_platform() {
             ARCH="amd64"
             ;;
         aarch64|arm64)
-            # For darwin arm64, use amd64 binary (runs via Rosetta 2)
-            if [ "$OS" = "darwin" ]; then
-                echo "Note: Apple Silicon detected. Using amd64 binary (runs via Rosetta 2)."
-                ARCH="amd64"
-            else
-                # Linux arm64 not currently supported
-                echo "Error: arm64 architecture is not supported on Linux yet." 1>&2
+            # macOS and Linux have native arm64 builds; Windows has none
+            if [ "$OS" = "windows" ]; then
+                echo "Error: arm64 architecture is not supported on Windows." 1>&2
                 exit 1
             fi
+            ARCH="arm64"
             ;;
         *)
             echo "Error: Unsupported architecture '$ARCH'." 1>&2
@@ -99,7 +105,7 @@ download_archive() {
 
     if command_exists curl; then
         if ! curl --fail --location --progress-bar --output "$dest" "$url"; then
-            echo "Error: Could not download from $url" 1>&2
+            echo "Error: Could not download from $url (this release may have no ${OS}/${ARCH} build)" 1>&2
             exit 1
         fi
     elif command_exists wget; then
@@ -110,7 +116,7 @@ download_archive() {
             PROGRESS_OPT=""
         fi
         if ! wget --prefer-family=IPv4 --progress=bar:force:noscroll $PROGRESS_OPT -O "$dest" "$url"; then
-            echo "Error: Could not download from $url" 1>&2
+            echo "Error: Could not download from $url (this release may have no ${OS}/${ARCH} build)" 1>&2
             exit 1
         fi
     else
@@ -121,8 +127,8 @@ download_archive() {
 
 # Main installation function
 install_turbot_cli() {
-    check_requirements
     detect_platform
+    check_requirements
 
     # Parse arguments
     BINDIR="${BINDIR:-/usr/local/bin}"
@@ -133,7 +139,7 @@ install_turbot_cli() {
             -b)
                 if [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
                     echo "Error: -b requires a directory argument." 1>&2
-                    usage
+                    usage 1
                 fi
                 BINDIR="$2"
                 shift 2
@@ -191,7 +197,12 @@ install_turbot_cli() {
 
     # Extract the archive
     echo "Extracting archive..."
-    unzip -q "$ARCHIVE_PATH" -d "$TMP_DIR"
+    if command_exists unzip; then
+        unzip -q "$ARCHIVE_PATH" -d "$TMP_DIR"
+    else
+        powershell.exe -NoProfile -NonInteractive -Command \
+            "\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '$(cygpath -w "$ARCHIVE_PATH")' -DestinationPath '$(cygpath -w "$TMP_DIR")' -Force"
+    fi
 
     # Determine the installed binary name (preserve .exe on Windows)
     if [ "$OS" = "windows" ]; then
@@ -237,7 +248,8 @@ Examples:
   $0 -b ~/.local/bin    Install to ~/.local/bin
 
 EOF
-    exit 0
+    # 0 when help was asked for, 1 after a usage error
+    exit "${1:-0}"
 }
 
 # Run the installer
